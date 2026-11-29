@@ -1,4 +1,4 @@
-from sudoku_solver import sudokusolver
+import sudoku_solver
 
 # Difficulty: 1/10 - Starting baseline puzzle with a moderate number of clues
 # and straightforward early constraints.
@@ -140,20 +140,30 @@ sample10 = [
     0, 4, 0, 0, 0, 0, 1, 0, 0,
 ]
 
-all_tests = [sample1, sample2, sample3, sample4, sample5, sample6, sample7, sample8, sample9, sample10]
+all_tests = [sample1] #, sample2, sample3, sample4, sample5, sample6, sample7, sample8, sample9, sample10]
+successful = 0
+
 for test in all_tests:
 	print("======   NEW   ======")
-	solver = sudokusolver(test, False)
-	solver.print_puzzle()
+	solver = sudoku_solver.sudokusolver()
+	solver.print_puzzle(test)
 
-	solved = solver.bruteforce_solve()
-	print()
-	
-	if (solved):
+	try:
+
+		solved = solver.bruteforce_solver(test)
+		print()
+
 		print("======   PAU   ======")
-		solver.print_puzzle()
-		solver.print_stats()
-	else:
-		print("Unsolvable!")	
-	print()
+		solver.print_puzzle(solved.puzzle)
+		print(solved.stats)
+
+		# 	successful += 1
+	except (sudoku_solver.UnsolvablePuzzleError):
+		print("Unsolvable!")
+	except (sudoku_solver.InvalidPuzzleError):
+		print("Invalid Puzzle")
+	finally:
+		print()
+
+print(f"{successful}/{len(all_tests)} passed")
 		

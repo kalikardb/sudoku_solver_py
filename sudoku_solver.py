@@ -1,39 +1,68 @@
 import time
+from dataclasses import dataclass
 
-class sudokusolver:
-	__puzzle		= []
-	__original 		= []
-	__keep_stats	= False
-	__statistics 	= {}
+@dataclass
+class sudokuresult:
+    puzzle: list[int]
+    stats: dict[str, float | int]
 
-	def __init__(self, puzzle: list[int], keep_stats: bool) -> None:
+class InvalidPuzzleError(ValueError):
+	"""Raised when the input puzzle format or starting clues are invalid."""
+
+class UnsolvablePuzzleError(Exception):
+	"""Raised when no valid Sudoku solution exists for the puzzle."""
+
+class _sudokupuzzle:
+	def __init__(self, puzzle: list[int]) -> None:
 		"""
-		Goal here is to ALWAYS instantiate with a list of integers that is 81 values long and contains ONLY 0-9
+		Validate and initialize a Sudoku puzzle board from an 81-element list of integers (0-9).
 
 		Args:
-			puzzle (list[int]): _description_
+			puzzle (list[int]): 81-element list representing the Sudoku grid (0 for empty cells).
 
 		Raises:
 			TypeError: puzzle is not a list type
-			ValueError: puzzle is not 81 elements long
-			ValueError: puzzle values are not between 0-9
+			InvalidPuzzleError: puzzle is not 81 elements long or contains invalid values/types
+			UnsolvablePuzzleError: starting clues conflict with Sudoku rules
+		"""
+		if (self.is_puzzle_valid(puzzle)):
+			# Copy so mutating the puzzle during solving doesn't surprise the caller
+			self.puzzle = puzzle.copy()
+			self.original = puzzle.copy()
+			
+			for i in range(0, 81):
+				if (puzzle[i] > 0 and not self.is_valid(i, puzzle[i])):
+					raise UnsolvablePuzzleError("Puzzle has an invalid starting point")
+
+	@staticmethod
+	def is_puzzle_valid(puzzle: list[int]) -> bool:
+		"""
+		Validate that puzzle is a list of 81 integers with values in the range 0-9.
+
+		Args:
+			puzzle (list[int]): Candidate Sudoku board list.
+
+		Returns:
+			bool: True if validation passes.
+
+		Raises:
+			TypeError: puzzle is not a list.
+			InvalidPuzzleError: puzzle length is not 81 or an element is not an int in 0-9.
 		"""
 		if (not isinstance(puzzle, list)):
 			raise TypeError("puzzle must be a list of integers")
 
 		if (len(puzzle) != 81):
-			raise ValueError(f"puzzle must have exactly 81 elements, got {len(puzzle)}")
+			raise InvalidPuzzleError(f"puzzle must have exactly 81 elements, got {len(puzzle)}")
 
 		if (not all(type(val) is int and 0 <= val <= 9 for val in puzzle)):
-			raise ValueError("puzzle elements must be integers from 0 to 9")
+			raise InvalidPuzzleError("puzzle elements must be integers from 0 to 9")
 
-		self.__keep_stats = keep_stats
+		return True
 
-		# Copy so mutating the puzzle during solving doesn't surprise the caller
-		self.__puzzle = puzzle.copy()
 
 	@staticmethod
-	def __get_row_num(index: int) -> int:
+	def get_row_num(index: int) -> int:
 		"""
 		Calculate the row number (0-8) from the index (0-80)
 
@@ -46,7 +75,7 @@ class sudokusolver:
 		return index // 9
 
 	@staticmethod
-	def __get_col_num(index: int) -> int:
+	def get_col_num(index: int) -> int:
 		"""
 		Calculate the column number (0-8) from the index (0-80)
 
@@ -58,7 +87,8 @@ class sudokusolver:
 		"""
 		return index % 9
 
-	def __get_block_num(self, index: int) -> int:
+	@staticmethod
+	def get_block_num(index: int) -> int:
 		"""
 		Determine the block number from the index (0-80). Blocks are:
 		0 1 2
@@ -71,12 +101,12 @@ class sudokusolver:
 		Returns:
 			int: block number
 		"""
-		row_num = self.__get_row_num(index)
-		col_num = self.__get_col_num(index)
+		row_num = _sudokupuzzle.get_row_num(index)
+		col_num = _sudokupuzzle.get_col_num(index)
 
 		return ((row_num // 3) * 3) + (col_num // 3)
 
-	def __row_valid(self, index: int, value: int) -> bool:
+	def row_valid(self, index: int, value: int) -> bool:
 		"""
 		Determine if a given value is acceptable in the given index with respect to the row.
 
@@ -88,21 +118,21 @@ class sudokusolver:
 			bool: valid or not
 		"""
 		# Determine the row number to know what index the row starts on
-		row_num = self.__get_row_num(index)
+		row_num = self.get_row_num(index)
 		start 	= row_num * 9
 		end 	= start + 9
 
 		# print(f"row:{row_num} ", end="")
 		# Iterate over from start of the row till end
 		for i in range(start, end):
-			# print(f"r[{i}]={self.__puzzle[i]} ", end="")
-			if (self.__puzzle[i] == value):
+			# print(f"r[{i}]={self.puzzle[i]} ", end="")
+			if (index != i and self.puzzle[i] == value):
 				return False
 		# print()
 
 		return True
 
-	def __col_valid(self, index: int, value: int) -> bool:
+	def col_valid(self, index: int, value: int) -> bool:
 		"""
 		Determine if a value is valid for the column it is in
 
@@ -114,19 +144,19 @@ class sudokusolver:
 			bool: valid or not
 		"""
 		# When you have the first column number it gets easier
-		col_num = self.__get_col_num(index)
+		col_num = self.get_col_num(index)
 
 		# print(f"col:{col_num} ", end="")
 		for i in range(9):
 			col_index = (i * 9) + col_num
 			# print(f"c[{col_index}]={puzzle[col_index]} ", end="")
-			if (self.__puzzle[col_index] == value):
+			if (index != col_index and self.puzzle[col_index] == value):
 				return False
 		# print()
 
 		return True
 
-	def __block_valid(self, index: int, value: int) -> bool:
+	def block_valid(self, index: int, value: int) -> bool:
 		"""
 		Determine if a value is valid for the block it is in
 
@@ -137,14 +167,13 @@ class sudokusolver:
 		Returns:
 			bool: valid or not
 		"""
-		row_num_block	= self.__get_row_num(index) // 3
-		col_num_block	= self.__get_col_num(index) // 3
+		row_num_block	= self.get_row_num(index) // 3
+		col_num_block	= self.get_col_num(index) // 3
 
 
 		start = ((row_num_block * 3) * 9) + (col_num_block * 3)
 
-		block_num = self.__get_block_num(index)
-		# print(f"blk:{block_num} (start:{start}) ", end="")
+		block_num = self.get_block_num(index)
 
 		for i in range(9):
 			row		= i % 3
@@ -152,16 +181,16 @@ class sudokusolver:
 
 			block_index	= (start + row) + (col * 9)
 			# print(f"b[{block_index}]={puzzle[block_index]} ", end="")
-			if (self.__puzzle[block_index] == value):
+			if (index != block_index and self.puzzle[block_index] == value):
 				return False
 		# print()
 
 		return True
 
-	def __value_is_valid(self, index: int, value: int) -> bool:
+	def is_valid(self, index: int, value: int) -> bool:
 		"""
 		The heart of the sudoku solving. Can this value go here? Only if it is valid in 
-		its row, col, and block. Not to mention there was not already a value there
+		its row, col, and block.
 
 		Args:
 			index (int): Index of the puzzle
@@ -171,32 +200,35 @@ class sudokusolver:
 			bool: _description_
 		"""
 		return (
-			self.__puzzle[index] == 0
-			and self.__row_valid(index, value)
-			and self.__col_valid(index, value)
-			and self.__block_valid(index, value)
+			self.row_valid(index, value)
+			and self.col_valid(index, value)
+			and self.block_valid(index, value)
 		)
 
-	def __guess_value(self, index: int, start_val) -> int:
+	def guess_value(self, index: int, start_val) -> int:
+			"""
+			Find the first valid candidate value in start_val..9 for the given cell index.
+
+			Args:
+				index (int): Index of the puzzle (0-80)
+				start_val (int): First candidate digit to test
+
+			Returns:
+				int: First valid candidate value, or None if none are valid
+			"""
+			# print(f"Guessing index {index}. ", end="")
+			for i in range(start_val, 10):
+				# print(f"{i}...", end="")
+				if (self.is_valid(index, i)):
+					return i
+
+class sudokusolver:
+	def print_puzzle(self, puzzle: list[int]) -> list[int]:
 		"""
-		Given a starting point, go ahead and iterate up until 9 to see if we catch the 
+		Print out the puzzle formatted into 9 rows and 3x3 blocks.
 
 		Args:
-			index (int): _description_
-			start_val (_type_): _description_
-
-		Returns:
-			int: _description_
-		"""
-		# print(f"Guessing index {index}. ", end="")
-		for i in range(start_val, 10):
-			# print(f"{i}...", end="")
-			if (self.__value_is_valid(index, i)):
-				return i
-
-	def print_puzzle(self) -> None:
-		"""
-		Print out the puzzle in an appealing way
+			puzzle (list[int]): 81-element list representing the Sudoku grid.
 		"""
 		# Iterate through 0-80
 		for i in range(81):
@@ -209,10 +241,10 @@ class sudokusolver:
 				print("-" * 21)
 
 			# Print the | to show the blocks
-			if (self.__get_col_num(i) > 0 and (i % 3 == 0)):
+			if ((i % 9 > 0) and (i % 3 == 0)):
 				print("| ", end="")
 
-			print(f"{self.__puzzle[i]} ".replace("0", "-"), end="")
+			print(f"{puzzle[i]} ".replace("0", "-"), end="")
 
 		# End on a new line
 		print()
@@ -221,9 +253,8 @@ class sudokusolver:
 		"""
 		Print out the statistics object - not very pretty
 		"""
-		if (self.__keep_stats):
-			print(self.__statistics)
-			
+		return
+	
 	def get_stats(self) -> dict:
 		"""
 		Get the statistics object when done
@@ -234,23 +265,30 @@ class sudokusolver:
 				totalguesses: [int], amount of times it had to guess a value for a slot
 				spacestofill: [int], before solving, the amount of empy spaces to fil
 				totalregressions: [int], amount of times solver had to decrement its index and try a different value
-				totalretries: [int], amount of times the puzzle had to be started from the beginning
+				totaltries: [int], amount of times the puzzle had to be started from the beginning
 			}
 		"""
-		if (self.__keep_stats):
-			return self.__statistics.copy()
-		else:
-			return None
-		
-	def bruteforce_solve(self) -> bool:
+
+		return None
+
+	def bruteforce_solver(self, puzzle: list[int]) -> list[int]:
 		"""
-		Solve the puzzle
+		Solve the puzzle using iterative backtracking and return the result with run statistics.
+
+		Args:
+			puzzle (list[int]): 81-element list representing the Sudoku grid.
 
 		Returns:
-			bool: true if solved, false if unsolvable
+			sudokuresult: Dataclass containing the solved puzzle list and statistics dict.
+
+		Raises:
+			TypeError: puzzle is not a list.
+			InvalidPuzzleError: puzzle format or values are invalid.
+			UnsolvablePuzzleError: puzzle has conflicting starting clues or no valid solution.
 		"""
 		# Copy the original and store it. When regressing, we need to know there there was originally a value in that index
-		self.__original = self.__puzzle.copy()
+		sudoku		= _sudokupuzzle(puzzle)
+		statistics 	= {}
 
 		# Iterate until we are solved
 		index 	= 0
@@ -260,26 +298,27 @@ class sudokusolver:
 		regressions = 0
 		guesses		= 0
 		retries		= 0
-		blanks		= self.__original.count(0)
+		blanks		= sudoku.original.count(0)
 		first_index	= None
 
 		starttime = time.perf_counter()
 		while (not solved):
 			# Determine the original value and the current one
-			og 		= self.__original[index]
-			value 	= self.__puzzle[index]
+			og 		= sudoku.original[index]
+			value 	= sudoku.puzzle[index]
 			
 			# Determine if we need to make a guess or just proceed with the original value
 			if (og > 0):
 				# Proceed with the original value
 				value = og
+
 			elif (value == 0):
 				# Record the first index to make sure we count our retries
 				if (first_index == None):
 					first_index = index
 
 				# No value previously, so we start our guessing from 1
-				value = self.__guess_value(index, 1)
+				value = sudoku.guess_value(index, 1)
 
 				# Still no value, so we need to regress
 				if (value == None):
@@ -287,8 +326,8 @@ class sudokusolver:
 
 			else:
 				# This spot already had a value so lets reset it and try agaoin.
-				self.__puzzle[index] = 0
-				value	= self.__guess_value(index, value + 1)
+				sudoku.puzzle[index] = 0
+				value	= sudoku.guess_value(index, value + 1)
 				# Regress if we didn't get a valid guess
 				regress = (value == None)
 
@@ -298,14 +337,13 @@ class sudokusolver:
 				index		-= 1
 				regressions += 1
 				if (index < first_index):
-					print("UNSOLVABLE")
-					return False
+					raise UnsolvablePuzzleError("Puzzle is unsolvable")					
 				elif (index == first_index):
 					retries += 1
 			else:
 				# Otherwise regress is false so we just set the value
 				# and move onward - track guesses and the index
-				self.__puzzle[index] = value
+				sudoku.puzzle[index] = value
 				guesses += 1
 				index	+= 1
 
@@ -315,10 +353,87 @@ class sudokusolver:
 
 		elapsedtime = time.perf_counter() - starttime
 
-		self.__statistics['totaltimems']			= elapsedtime * 1000
-		self.__statistics['totalguesses'] 		= guesses
-		self.__statistics['spacestofill']		= blanks
-		self.__statistics['totalregressions'] 	= regressions
-		self.__statistics['totalretries']		= retries
+		statistics['totaltimems']		= elapsedtime * 1000
+		statistics['totalguesses'] 		= guesses
+		statistics['spacestofill']		= blanks
+		statistics['totalregressions'] 	= regressions
+		statistics['totaltries']		= retries
 
-		return True
+		return sudokuresult(sudoku.puzzle, statistics)
+
+	def elimination_solver(self, puzzle: list[int], verbose_mode: bool = False) -> list[int]:
+		"""
+		Solve the puzzle using iterative single-candidate elimination and return the result with statistics.
+
+		Args:
+			puzzle (list[int]): 81-element list representing the Sudoku grid.
+			verbose_mode (bool): Whether to print progress after each full-grid pass.
+
+		Returns:
+			sudokuresult: Dataclass containing the solved puzzle list and statistics dict.
+
+		Raises:
+			TypeError: puzzle is not a list.
+			InvalidPuzzleError: puzzle format or values are invalid.
+			UnsolvablePuzzleError: puzzle has conflicting starting clues or cannot be solved by elimination.
+		"""
+
+		# Main idea here is to iterate through the whole puzzle.
+		# For every unsolved slot, iterate through potential matches
+		# If only one potential answer, solve that slot and move on
+		# Recurse until done or no more. Then what?
+
+		sudoku				= _sudokupuzzle(puzzle)
+		statistics = {}
+
+		solved		= False
+		index		= 0
+		iterations 	= 0
+		num_solved	= 0
+		blanks		= sudoku.puzzle.count(0)
+
+		starttime = time.perf_counter()
+		while (not solved):
+			value = sudoku.puzzle[index]
+
+			if (value == 0):
+				potentials = []
+				for i in range(1, 10):
+					if (sudoku.is_valid(index, i)):
+						potentials.append(i)
+
+				if (len(potentials) == 1):
+					sudoku.puzzle[index] = potentials[0]
+					num_solved += 1
+
+			if (sudoku.puzzle.count(0) == 0):
+				break
+
+			index += 1
+			if (index > 80):
+				if (num_solved == 0):
+					raise UnsolvablePuzzleError("Puzzle is unsolvable")					
+				
+				iterations 	+= 81
+				if (verbose_mode):
+					print(f"Iteration {iterations} done. {num_solved} resolved..")
+
+				index 		= 0
+				num_solved	= 0
+
+		elapsedtime = time.perf_counter() - starttime
+
+		statistics['totaltimems']		= elapsedtime * 1000
+		statistics['totalguesses'] 		= 0
+		statistics['spacestofill']		= blanks
+		statistics['totalregressions'] 	= 0
+		statistics['totaltries']		= iterations
+		
+		return sudokuresult(sudoku.puzzle, statistics)
+
+__all__ = [
+	"sudokusolver",
+	"sudokuresult",
+	"InvalidPuzzleError",
+	"UnsolvablePuzzleError"
+]
